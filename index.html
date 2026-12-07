@@ -150,6 +150,26 @@
   .cost-summary-item-label{ font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-faint); font-weight:600; }
   .cost-summary-item-value{ font-size:14.5px; font-weight:600; color:var(--ink); font-family:'SF Mono',Consolas,monospace; }
   .cost-summary-item-value .count{ font-weight:500; color:var(--ink-faint); font-family:inherit; }
+  .receipt{ background:var(--accent-soft); border:1px solid var(--accent-line); border-radius:10px; padding:8px 16px 14px; }
+  .rc-row{ display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding:6px 0; }
+  .rc-l{ color:var(--ink-soft); font-size:13px; }
+  .rc-l small{ color:var(--ink-faint); font-size:12px; }
+  .rc-v{ font-weight:600; white-space:nowrap; color:var(--ink); font-variant-numeric:tabular-nums; }
+  .rc-dash{ border-top:1px dashed var(--accent-line); margin:6px 0; }
+  .rc-mk{ display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .rc-chip{ font-size:11px; padding:1px 7px; border-radius:999px; background:var(--surface-3); color:var(--ink-soft); font-weight:600; }
+  .rc-chip.own{ background:var(--warn-soft); color:var(--warn); }
+  .rc-edit{ border:1px solid var(--accent-line); background:transparent; color:var(--accent); border-radius:6px; font-size:11px; padding:1px 7px; cursor:pointer; }
+  .rc-edit:hover{ background:var(--surface); }
+  .rc-total{ display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding-top:10px; margin-top:6px; border-top:1px solid var(--accent-line); }
+  .rc-total .rc-l{ font-weight:700; text-transform:uppercase; letter-spacing:.04em; font-size:12.5px; color:var(--ink); }
+  .rc-total .rc-v{ font-size:24px; font-weight:700; color:var(--accent); }
+  .rc-radio{ display:flex; flex-direction:column; gap:10px; font-size:13.5px; margin-bottom:12px; }
+  .rc-radio label{ display:flex; align-items:center; gap:8px; }
+  .markup-card{ max-width:560px; }
+  .mk-inp{ display:flex; align-items:center; gap:8px; }
+  .markup-card .mk-inp input{ width:90px; flex:0 0 auto; }
+  .mk-table td input{ width:80px; }
   .cost-summary-warn{ font-size:11.5px; color:var(--warn); margin-top:8px; }
 
   .row-gap{ display:flex; flex-direction:column; gap:18px; }
@@ -957,6 +977,8 @@
     // 0.4.50: «Текущие запросы» — отдельного права нет: вкладка видна тем, кому открыт хотя бы один из
     // разделов «Реестр платежей» / «Наличные расходы» / «Накладные расходы» (внутри — только их блоки).
     if(view==="requests") return navAllowed("registry") || navAllowed("cashexpenses") || navAllowed("overhead");
+    // 0.4.56: «Наценка» — видна тем, кому открыт «Реестр» или «Накладные» (не клиенту).
+    if(view==="markup") return !isClientRole() && (navAllowed("registry") || navAllowed("overhead"));
     // 0.4.4: extra_views теперь ЕДИНСТВЕННЫЙ источник истины (раньше — добавка
     // сверх ROLE_NAV[role], с отдельным хардкодом для "activity"). Роль сама
     // по себе больше ничего не открывает напрямую — она лишь подставляет
@@ -2019,7 +2041,7 @@
     };
   }
   function subscribeAll(){
-    reloadTickets(); reloadProfiles(); reloadParts(); reloadPortfolio(); reloadInvoices(); reloadPhotos(); reloadSnapshots(); reloadCrews(); reloadHotels(); reloadCashAdvances(); reloadActSignRequests(); reloadCashExpenses(); reloadOverheadExpenses(); reloadStatsSnapshots(); reloadActivityDaily();
+    reloadTickets(); reloadProfiles(); reloadParts(); reloadPortfolio(); reloadInvoices(); reloadPhotos(); reloadSnapshots(); reloadCrews(); reloadHotels(); reloadCashAdvances(); reloadActSignRequests(); reloadCashExpenses(); reloadOverheadExpenses(); reloadAppSettings(); reloadStatsSnapshots(); reloadActivityDaily();
     // 0.3.7 (по просьбе Антона, п.4): «Активность» — пульс раз в минуту,
     // запускается один раз при первом вызове subscribeAll() (он вызывается из
     // ОБОИХ путей входа — onAuthStateChange и getSession(), см. ниже — поэтому
@@ -2652,7 +2674,7 @@
     }).then(function(){ return out; });
   }
 
-  var APP_VERSION_LABEL = "0.4.55";
+  var APP_VERSION_LABEL = "0.4.56";
   /* ============================== РЕЗЕРВНАЯ КОПИЯ ==============================
      0.4.25 (по просьбе Антона): на плане Free у Supabase нет автоматического
      восстановления на любой момент, а всё (заявки, счета, накладные, наличные)
@@ -2662,7 +2684,7 @@
      скачиваются — только их список с путями. Напоминание на дашборде, если
      копии не было больше недели. */
   var BACKUP_KEY = "ki_last_backup";
-  var BACKUP_TABLES = ["tickets","ticket_notes","ticket_photos","invoices","parts","hotels","crews","profiles","cash_advances","cash_expenses","overhead_expenses","portfolio_snapshot","import_snapshots","ticket_stats_snapshots","activity_daily","sync_state","nbk_rates"];
+  var BACKUP_TABLES = ["tickets","ticket_notes","ticket_photos","invoices","parts","hotels","crews","profiles","cash_advances","cash_expenses","overhead_expenses","portfolio_snapshot","import_snapshots","ticket_stats_snapshots","activity_daily","sync_state","nbk_rates","app_settings"];
   function backupAllowed(){ return !!(state.me && (isOwner() || state.me.role==="dispatcher" || state.me.role==="head")); }
   function backupLast(){ try{ return localStorage.getItem(BACKUP_KEY)||""; }catch(e){ return ""; } }
   function backupDaysAgo(){ var t = backupLast(); if(!t) return null; return Math.floor((Date.now()-new Date(t).getTime())/86400000); }
@@ -4451,7 +4473,7 @@
     // "overhead" теперь можно выдать/не выдать отдельной галочкой в «Правах»
     // (см. PERMISSION_VIEWS), роль может иметь доступ к «Финансам», но не к
     // этой конкретной вкладке.
-    var tabs = [["registry","Реестр платежей"], ["cashexpenses","Наличные расходы"], ["overhead","Накладные расходы"], ["reports","Отчёты"]]
+    var tabs = [["registry","Реестр платежей"], ["cashexpenses","Наличные расходы"], ["overhead","Накладные расходы"], ["markup","Наценка"], ["reports","Отчёты"]]
       .filter(function(t){ return navAllowed(t[0]); });
     // 0.4.51: «Текущие запросы» — отдельная капсула справа от вкладок (не вкладка в ряду).
     var reqBtn = "";
@@ -8752,6 +8774,205 @@
         ${canOh ? block("Накладные расходы", "отправлено кнопкой «В оплату»", ohs.length, sumLbl(ohTotal), ohHtml, "overhead") : ''}
       </div>`;
   }
+  // 0.4.56 (по просьбе Антона): наценка в «Затратах по заявке».
+  // Чек: счета + наличные + накладные = себестоимость; + наценка = «Итого потрачено».
+  // Ставка: своя у заявки (tickets.markup_pct) → своя у отеля (hotels.markup_pct) →
+  // по умолчанию (app_settings.markup_default_pct; пока настройки нет — 20%).
+  var MARKUP_FALLBACK_PCT = 20;
+  function reloadAppSettings(){
+    if(isClientRole()) return;
+    sb.from("app_settings").select("*").then(function(res){
+      if(res && res.error){ state.appSettingsMissing = true; return; }
+      var m = {}; ((res && res.data) || []).forEach(function(r){ m[r.key] = r; });
+      state.appSettings = m; state.appSettingsMissing = false; render();
+    });
+  }
+  function parsePct(v){
+    if(v==null || v==="") return null;
+    var n = Number(String(v).replace(",", ".").replace(/\s/g, ""));
+    return isFinite(n) && n>=0 && n<=1000 ? n : null;
+  }
+  function markupDefaultPct(){
+    var r = state.appSettings && state.appSettings.markup_default_pct;
+    var v = r ? parsePct(typeof r.value==="object" && r.value!==null ? r.value.pct : r.value) : null;
+    return v==null ? MARKUP_FALLBACK_PCT : v;
+  }
+  function hotelMarkupPct(hotelId){
+    var hh = (state.hotels||[]).find(function(x){ return Number(x.id)===Number(hotelId); });
+    return hh ? parsePct(hh.markup_pct) : null;
+  }
+  function ticketMarkupInfo(t){
+    var own = parsePct(t && t.markup_pct);
+    if(own!=null) return { pct: own, source: "ticket" };
+    var hp = t ? hotelMarkupPct(t.hotel_id) : null;
+    if(hp!=null) return { pct: hp, source: "hotel" };
+    return { pct: markupDefaultPct(), source: "default" };
+  }
+  function canEditMarkup(){ return isOwner() || canEditRegistry(); }
+  function fmtPct(p){ return nfmt(Number(p)||0, {maximumFractionDigits:2}); }
+
+  // Чек «Затраты по заявке» — {invoiceSum, cashSum, overhead, base, pct, markup, total}.
+  function ticketReceipt(t){
+    var cost = ticketCostTotal(t);
+    var client = isClientRole();
+    var ov = client ? 0 : (ticketOverheadShare(t).share || 0);
+    var base = cost.total + ov;
+    var mi = client ? {pct:0, source:"default"} : ticketMarkupInfo(t);
+    var markup = base * (mi.pct/100);
+    return { cost: cost, overhead: ov, base: base, markupPct: mi.pct, markupSource: mi.source, markup: markup, total: base + markup, client: client };
+  }
+  function ticketReceiptHtml(t){
+    var r = ticketReceipt(t), cost = r.cost;
+    if(!cost.invoiceCount && !cost.cashCount) return "";
+    var fmt = function(n){ return nfmt(Number(n)||0, {minimumFractionDigits:2, maximumFractionDigits:2}); };
+    var row = function(label, val, extra){ return h`<div class="rc-row"${extra||''}><span class="rc-l">${label}</span><span class="rc-v mono">${fmt(val)} ₸</span></div>`; };
+    var rows = "";
+    if(cost.invoiceCount) rows += row(h`Оплаты по счетам <small>(${cost.invoiceCount})</small>`, cost.invoiceSum, ' data-rc="inv"');
+    if(cost.cashCount) rows += row(h`Наличные расходы <small>(${cost.cashCount})</small>`, cost.cashSum, ' data-rc="cash"');
+    if(!r.client && r.overhead>0) rows += row(h`Накладные <small>(распределённые)</small> ${infoTip("Доля накладных расходов компании, приходящаяся на эту заявку: каждый её расход × процент накладных того месяца (накладные ÷ прямые расходы месяца), см. «Финансы → Отчёты».")}`, r.overhead, ' data-rc="overhead"');
+    if(!r.client){
+      var chipCls = r.markupSource==="ticket" ? "rc-chip own" : "rc-chip";
+      var chipTxt = fmtPct(r.markupPct)+"%"+(r.markupSource==="ticket" ? " · своя" : (r.markupSource==="hotel" ? " · отель" : ""));
+      rows += h`<div class="rc-dash"></div>` + row("Себестоимость", r.base, ' data-rc="base"')
+        + h`<div class="rc-row" data-rc="markup"><span class="rc-l rc-mk">Наценка <span class="${chipCls}">${chipTxt}</span>${canEditMarkup() ? h`<button type="button" class="rc-edit" data-action="ticket-markup-open" data-id="${t.id}">изменить</button>` : ''}</span><span class="rc-v mono">${fmt(r.markup)} ₸</span></div>`;
+    }
+    return h`<div>
+      <div class="section-title">Затраты по заявке ${infoTip("Сумма оплаченных счетов (Бригада + Материал, без НДС, с доп. налогом по способу оплаты) и наличных расходов, привязанных к этой заявке; неоплаченные счета сюда не входят. Наличные прораба со ставкой «Учтено в затратах» досчитываются по его ставке. Дальше — доля накладных и наценка: своя у заявки → своя у отеля → по умолчанию («Финансы → Наценка»).")}</div>
+      <div class="receipt" data-receipt="${t.id}">
+        ${rows}
+        <div class="rc-total"><span class="rc-l">Итого потрачено</span><span class="rc-v mono" data-rc="total">${fmt(r.total)} ₸</span></div>
+        ${cost.incomplete ? h`<div class="cost-summary-warn">Не все суммы учтены — курс Нацбанка ещё загружается.</div>` : ''}
+        ${cost.missingAmountCount ? h`<div class="cost-summary-warn">⚠ ${cost.missingAmountCount===1?'По одному отмеченному «оплачено» счёту':'По '+cost.missingAmountCount+' отмеченным «оплачено» счетам'} ещё не указана сумма (или доля этой заявки) в «Реестре платежей» — сюда пока не включено.</div>` : ""}
+      </div>
+    </div>`;
+  }
+
+  function openTicketMarkupModal(tid){
+    var t = (state.tickets||[]).find(function(x){ return x.id===tid; });
+    if(!t) return;
+    if(!canEditMarkup()){ alert("Менять наценку может Администратор, Руководитель или Финансист."); return; }
+    var own = parsePct(t.markup_pct);
+    var hp = hotelMarkupPct(t.hotel_id);
+    var inherited = hp!=null ? hp : markupDefaultPct();
+    var inhLbl = hp!=null ? "Как у отеля — "+fmtPct(hp)+"%" : "По умолчанию — "+fmtPct(inherited)+"%";
+    var mode = own==null ? "inherit" : (own===0 ? "zero" : "own");
+    var base = ticketReceipt(t).base;
+    openModal(h`
+      <div class="modal" data-stop style="width:440px;">
+        <div class="modal-head"><h2>Наценка по заявке ${escapeHtml(t.external_ref||'')}</h2><button class="btn btn-ghost" data-close-modal>✕</button></div>
+        <form id="ticket-markup-form">
+          <div class="modal-body">
+            <div class="rc-radio">
+              <label><input type="radio" name="mode" value="inherit" ${mode==='inherit'?'checked':''}> ${inhLbl}</label>
+              <label><input type="radio" name="mode" value="own" ${mode==='own'?'checked':''}> Своя ставка: <input type="text" inputmode="decimal" name="pct" value="${mode==='own'?fmtPct(own):''}" placeholder="15" style="width:70px;"> %</label>
+              <label><input type="radio" name="mode" value="zero" ${mode==='zero'?'checked':''}> Без наценки (0%)</label>
+            </div>
+            <div id="ticket-markup-preview" class="helptext mono"></div>
+          </div>
+          <div class="modal-foot"><button type="button" class="btn" data-close-modal>Отмена</button><button type="submit" class="btn btn-primary">Сохранить</button></div>
+        </form>
+      </div>`);
+    var form = document.getElementById("ticket-markup-form");
+    function pick(){
+      var m = form.querySelector("input[name=mode]:checked").value;
+      if(m==="zero") return 0;
+      if(m==="own") return parsePct(form.elements.pct.value);
+      return inherited;
+    }
+    function preview(){
+      var p = pick(), box = document.getElementById("ticket-markup-preview");
+      if(p==null){ box.textContent = "Впишите ставку."; return; }
+      var mk = base*p/100;
+      box.textContent = "Будет: наценка "+fmtKZT2(mk)+" ₸ · итого "+fmtKZT2(base+mk)+" ₸";
+    }
+    form.addEventListener("input", function(e){
+      if(e.target.name==="pct"){ var r = form.querySelector("input[name=mode][value=own]"); if(r) r.checked = true; }
+      preview();
+    });
+    form.addEventListener("change", preview);
+    form.addEventListener("submit", function(e){
+      e.preventDefault();
+      var m = form.querySelector("input[name=mode]:checked").value;
+      var val = m==="inherit" ? null : (m==="zero" ? 0 : parsePct(form.elements.pct.value));
+      if(m==="own" && val==null){ alert("Впишите ставку наценки в процентах."); return; }
+      saveTicketMarkup(tid, val);
+    });
+    preview();
+  }
+  function saveTicketMarkup(tid, val){
+    var t = (state.tickets||[]).find(function(x){ return x.id===tid; });
+    sb.from("tickets").update({markup_pct: val}).eq("id", tid).then(function(res){
+      if(res && res.error){ alert("Не удалось сохранить наценку: "+res.error.message+(/markup_pct/.test(res.error.message)?" (в базе ещё нет колонки — нужен SQL 0.4.56)":"")); return; }
+      if(t) t.markup_pct = val;
+      addNote(tid, val==null ? "Наценка: как у отеля / по умолчанию." : "Наценка по заявке: "+fmtPct(val)+"%.");
+      closeModal(); render();
+    });
+  }
+
+  function viewMarkup(){
+    var editable = canEditMarkup();
+    var def = markupDefaultPct();
+    var hotels = (state.hotels||[]).slice().sort(function(a,b){ return String(a.name||"").localeCompare(String(b.name||""), "ru"); });
+    var ownCount = (state.tickets||[]).filter(function(t){ return parsePct(t.markup_pct)!=null; }).length;
+    var dis = editable ? "" : " disabled";
+    return h`
+      ${financeTabs('markup')}
+      <div class="row-gap">
+        ${state.appSettingsMissing ? h`<div class="cost-summary-warn">В базе ещё нет таблицы настроек — пока действует ${MARKUP_FALLBACK_PCT}%. Нужно выполнить SQL 0.4.56.</div>` : ''}
+        <div class="card card-pad markup-card">
+          <form id="markup-form">
+            <div class="field"><label>Наценка по умолчанию</label>
+              <div class="mk-inp"><input type="text" inputmode="decimal" name="def" value="${fmtPct(def)}"${dis}> %</div>
+              <div class="helptext">Применяется ко всем заявкам: «Итого потрачено» = (счета + наличные + накладные) + наценка.${editable ? '' : ' Менять может Администратор, Руководитель или Финансист.'}</div></div>
+            <div class="field" style="margin-bottom:6px;"><label>Своя ставка для отеля (необязательно)</label></div>
+            <div class="table-wrap"><table class="mk-table"><thead><tr><th>Отель</th><th>Наценка</th></tr></thead><tbody>
+              ${hotels.map(function(x){ var p = parsePct(x.markup_pct); return h`<tr><td>${escapeHtml(x.name||'')}</td><td><input type="text" inputmode="decimal" data-markup-hotel="${x.id}" value="${p!=null?fmtPct(p):''}" placeholder="${fmtPct(def)}"${dis}> %</td></tr>`; }).join("")}
+            </tbody></table></div>
+            <div class="helptext" style="margin:8px 0 14px;">Пусто — берётся ставка по умолчанию. Своя ставка для одной заявки — кнопка «изменить» у строки «Наценка» в карточке заявки${ownCount ? ' (сейчас своя ставка у '+ownCount+' '+ruPlural(ownCount,["заявки","заявок","заявок"])+')' : ''}.</div>
+            ${editable ? h`<button type="submit" class="btn btn-primary"${state.markupSaving?' disabled':''}>${state.markupSaving?'Сохраняю…':'Сохранить'}</button>` : ''}
+            <span id="markup-saved" class="muted" style="margin-left:10px;font-size:12px;"></span>
+          </form>
+        </div>
+      </div>`;
+  }
+  function saveMarkupSettings(form){
+    if(!canEditMarkup()) return;
+    var def = parsePct(form.elements.def.value);
+    if(def==null){ alert("Наценка по умолчанию: впишите число процентов."); return; }
+    var hotelPatch = [], bad = null;
+    form.querySelectorAll("[data-markup-hotel]").forEach(function(inp){
+      var id = Number(inp.getAttribute("data-markup-hotel"));
+      var raw = inp.value.trim(), p = raw==="" ? null : parsePct(raw);
+      if(raw!=="" && p==null) bad = inp;
+      var hh = (state.hotels||[]).find(function(x){ return Number(x.id)===id; });
+      var cur = hh ? parsePct(hh.markup_pct) : null;
+      if(cur!==p) hotelPatch.push({id:id, pct:p});
+    });
+    if(bad){ alert("Проверьте ставку отеля — нужно число процентов."); bad.focus(); return; }
+    state.markupSaving = true; render();
+    var who = (state.me && (state.me.email||state.me.name)) || "";
+    var jobs = [];
+    if(def!==markupDefaultPct() || !(state.appSettings && state.appSettings.markup_default_pct)){
+      jobs.push(sb.from("app_settings").upsert({key:"markup_default_pct", value:{pct:def}, updated_at:new Date().toISOString(), updated_by:who}).then(function(res){
+        if(res && res.error) throw res.error;
+        state.appSettings = state.appSettings || {};
+        state.appSettings.markup_default_pct = {key:"markup_default_pct", value:{pct:def}};
+      }));
+    }
+    hotelPatch.forEach(function(p){
+      jobs.push(sb.from("hotels").update({markup_pct:p.pct}).eq("id", p.id).then(function(res){
+        if(res && res.error) throw res.error;
+        var hh = (state.hotels||[]).find(function(x){ return Number(x.id)===p.id; }); if(hh) hh.markup_pct = p.pct;
+      }));
+    });
+    Promise.all(jobs).then(function(){
+      state.markupSaving = false; render();
+      var s = document.getElementById("markup-saved"); if(s) s.textContent = jobs.length ? "Сохранено" : "Изменений нет";
+    }).catch(function(err){
+      state.markupSaving = false; render();
+      alert("Не удалось сохранить: "+((err&&err.message)||err)+(/app_settings|markup_pct/.test((err&&err.message)||"")?" (нужен SQL 0.4.56)":""));
+    });
+  }
   function viewHotels(){
     if(isClientRole()) return viewHotelsClient();
     var list = state.hotels.slice().sort(function(a,b){ return a.id-b.id; });
@@ -9457,34 +9678,7 @@
             ${docsAllowed() ? h`<div class="kv"><span class="k">Документы</span><span class="v"><a class="btn btn-sm" href="#/docs/${t.id}">Акт / наряд-задание</a></span></div>` : ""}
           </div>
           ${clectorSyncSection(t)}
-          ${(function(){
-            var cost = ticketCostTotal(t);
-            if(!cost.invoiceCount && !cost.cashCount) return "";
-            var fmt = function(n){ return nfmt(Number(n)||0, {maximumFractionDigits:2}); };
-            return h`<div>
-              <div class="section-title">Затраты по заявке ${infoTip("Сумма оплаченных счетов (Бригада + Материал, без НДС, с доп. налогом по способу оплаты — как в «Итого по работе»/«Итого по материалам» выше) и наличных расходов, привязанных к этой заявке. Неоплаченные счета сюда не входят — деньги ещё не потрачены. Если прорабу, оплатившему расход, в «Финансы → Наличные расходы → Выдачи» указан способ учёта («Учтено в затратах»), сумма расхода досчитывается с наценкой по его ставке (напр. нал. 30%: 1000 ₸ расхода войдёт сюда как 1429 ₸) — раздел «Наличные расходы» при этом продолжает показывать сумму как есть, реально оплаченную.")}</div>
-              <div class="cost-summary">
-                <div class="cost-summary-total">
-                  <span class="cost-summary-total-label">Итого потрачено</span>
-                  <span class="cost-summary-total-value">${fmt(cost.total)} ₸${cost.incomplete?' <span style="font-size:11px;font-weight:600;color:var(--warn);white-space:normal;">(не все суммы учтены)</span>':''}</span>
-                </div>
-                ${(cost.invoiceCount || cost.cashCount) ? h`<div class="cost-summary-breakdown">
-                  ${cost.invoiceCount ? h`<div class="cost-summary-item"><span class="cost-summary-item-label">из них по счетам</span><span class="cost-summary-item-value">${fmt(cost.invoiceSum)} ₸ <span class="count">(${cost.invoiceCount})</span></span></div>` : ""}
-                  ${cost.cashCount ? h`<div class="cost-summary-item"><span class="cost-summary-item-label">из них наличными</span><span class="cost-summary-item-value">${fmt(cost.cashSum)} ₸ <span class="count">(${cost.cashCount})</span></span></div>` : ""}
-                </div>` : ""}
-                ${(function(){
-                  if(isClientRole()) return "";
-                  var ov = ticketOverheadShare(t).share;
-                  if(!(ov>0)) return "";
-                  return h`<div class="cost-summary-breakdown" data-cost="overhead">
-                    <div class="cost-summary-item"><span class="cost-summary-item-label">накладные (распределённые) ${infoTip("Доля накладных расходов компании, приходящаяся на эту заявку: каждый её расход × процент накладных того месяца (накладные ÷ прямые расходы месяца), см. «Финансы → Отчёты».")}</span><span class="cost-summary-item-value">${fmt(ov)} ₸</span></div>
-                    <div class="cost-summary-item"><span class="cost-summary-item-label">полная стоимость</span><span class="cost-summary-item-value"><b>${fmt(cost.total+ov)} ₸</b></span></div>
-                  </div>`;
-                })()}
-                ${cost.missingAmountCount ? h`<div class="cost-summary-warn">⚠ ${cost.missingAmountCount===1?'По одному отмеченному «оплачено» счёту':'По '+cost.missingAmountCount+' отмеченным «оплачено» счетам'} ещё не указана сумма (или доля этой заявки) в «Реестре платежей» — сюда пока не включено.</div>` : ""}
-              </div>
-            </div>`;
-          })()}
+          ${ticketReceiptHtml(t)}
           ${legacyInvoiceSection(t)}
           <div>
             <div class="section-title">Фото ${infoTip("Фото замечания — то, что видно при осмотре (\"до\"). Фото-доказательства выполненной работы прикладываются отдельно, к пункту «Акт» в чек-листе «Ход работ» выше.")}</div>
@@ -9917,8 +10111,8 @@
       return;
     }
     if(!navAllowed(state.route.view)){ state.route = {view: firstAllowedView(), id:null}; }
-    var titleMap = {dashboard:"Дашборд", tickets:"Заявки", team:"Команда", parts:"Склад ЗИП", "import":"Заявки · Импорт из c-lector", registry:"Финансы · Реестр платежей", requests:"Финансы · Текущие запросы", cashexpenses:"Финансы · Наличные расходы", overhead:"Финансы · Накладные расходы", crews:"Исполнители", hotels:"Отели", systemdefects:"Системный брак", activity:"Активность"};
-    var body = state.route.view==="tickets"?viewTickets(): state.route.view==="team"?viewTeam(): state.route.view==="parts"?viewParts(): state.route.view==="import"?viewImport(): state.route.view==="requests"?viewRequests(): state.route.view==="registry"?viewRegistry(): state.route.view==="cashexpenses"?viewCashExpenses(): state.route.view==="overhead"?viewOverhead(): state.route.view==="reports"?viewReports(): state.route.view==="crews"?viewCrews(): state.route.view==="hotels"?viewHotels(): state.route.view==="systemdefects"?viewSystemDefects(): state.route.view==="activity"?viewActivity(): viewDashboard();
+    var titleMap = {dashboard:"Дашборд", tickets:"Заявки", team:"Команда", parts:"Склад ЗИП", "import":"Заявки · Импорт из c-lector", registry:"Финансы · Реестр платежей", requests:"Финансы · Текущие запросы", cashexpenses:"Финансы · Наличные расходы", overhead:"Финансы · Накладные расходы", markup:"Финансы · Наценка", crews:"Исполнители", hotels:"Отели", systemdefects:"Системный брак", activity:"Активность"};
+    var body = state.route.view==="tickets"?viewTickets(): state.route.view==="team"?viewTeam(): state.route.view==="parts"?viewParts(): state.route.view==="import"?viewImport(): state.route.view==="requests"?viewRequests(): state.route.view==="registry"?viewRegistry(): state.route.view==="cashexpenses"?viewCashExpenses(): state.route.view==="overhead"?viewOverhead(): state.route.view==="markup"?viewMarkup(): state.route.view==="reports"?viewReports(): state.route.view==="crews"?viewCrews(): state.route.view==="hotels"?viewHotels(): state.route.view==="systemdefects"?viewSystemDefects(): state.route.view==="activity"?viewActivity(): viewDashboard();
 
     // 0.2.17: «Импорт из c-lector» больше не отдельный пункт меню — он почти
     // всё подтягивает автоматически, отдельного раздела для него не нужно.
@@ -9940,7 +10134,7 @@
     var navItems = [
       ["dashboard","Дашборд"], ["tickets","Заявки",["import"]],
       ["systemdefects","Системный брак"],
-      ["team","Команда",["activity"]], ["crews","Исполнители"], ["parts","Склад ЗИП"], ["registry","Финансы",["requests","cashexpenses","overhead"]], ["hotels","Отели"]
+      ["team","Команда",["activity"]], ["crews","Исполнители"], ["parts","Склад ЗИП"], ["registry","Финансы",["requests","cashexpenses","overhead","markup"]], ["hotels","Отели"]
     ].filter(function(x){ return navAllowed(x[0]); });
     // 0.3.9: затемнение позади выезжающего на телефоне сайдбара — рендерится
     // всегда (как и сам сайдбар), видимость целиком на CSS (.sidebar-scrim.open,
@@ -10362,6 +10556,7 @@
       if(action==="overhead-add-open"){ e.preventDefault(); openOverheadModal(null); return; }
       if(action==="overhead-edit-open"){ e.preventDefault(); openOverheadModal(id); return; }
       if(action==="overhead-paid-toggle"){ setOverheadPaid(id, actionEl.getAttribute("data-val")==="1"); return; }
+      if(action==="ticket-markup-open"){ e.preventDefault(); openTicketMarkupModal(id); return; }
       if(action==="overhead-request-toggle"){ e.preventDefault(); setOverheadPayRequested(id, actionEl.getAttribute("data-val")==="1"); return; }
       if(action==="overhead-expense-delete"){ e.preventDefault(); deleteOverheadExpense(id); return; }
       if(action==="cash-advance-confirm-toggle"){ setCashAdvanceConfirmed(id, actionEl.getAttribute("data-val")==="1"); return; }
@@ -10634,6 +10829,7 @@
   });
 
   document.addEventListener("submit", function(e){
+    if(e.target.id==="markup-form"){ e.preventDefault(); saveMarkupSettings(e.target); return; }
     if(e.target.id==="note-form"){
       e.preventDefault(); var fd=new FormData(e.target); var text=(fd.get("text")||"").trim();
       if(text){ addNote(e.target.getAttribute("data-id"), text); e.target.reset(); }
