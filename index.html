@@ -2674,7 +2674,7 @@
     }).then(function(){ return out; });
   }
 
-  var APP_VERSION_LABEL = "0.4.56";
+  var APP_VERSION_LABEL = "0.4.57";
   /* ============================== РЕЗЕРВНАЯ КОПИЯ ==============================
      0.4.25 (по просьбе Антона): на плане Free у Supabase нет автоматического
      восстановления на любой момент, а всё (заявки, счета, накладные, наличные)
@@ -7507,15 +7507,31 @@
     }
     return own;
   }
+  function overheadNum(v){ var raw = parseAmountInputValue(v==null?"":String(v)); var n = raw==="" ? null : Number(raw); return (n==null || isNaN(n)) ? null : n; }
+  // Проверка своего НДС перед сохранением; возвращает текст ошибки или null.
+  function overheadVatError(data, amount){
+    if(data.vat!=="with") return null;
+    var a = overheadNum(data.vat_amount), p = overheadNum(data.vat_pct);
+    if(a!=null && (a<0 || a>=amount)) return "Сумма НДС должна быть меньше суммы расхода.";
+    if(a==null && p!=null && (p<0 || p>100)) return "Ставка НДС — от 0 до 100 %.";
+    return null;
+  }
   // Значение select «Налог» из полей записи: custom_kind различает «Свой %» и
   // «Своя сумма ₸» (у обоих tax_basis="custom", как у счетов).
   function overheadTaxSelectValue(oe){
     if(oe.tax_basis==="custom") return (oe.extra && oe.extra.custom_kind==="amt") ? "custom_amt" : "custom";
     return oe.tax_basis==="regular" ? "" : (oe.tax_basis||"");
   }
-  function overheadTaxFields(cur, vat, tax, taxValue, taxCur){
+  function overheadTaxFields(cur, vat, tax, taxValue, taxCur, vatAmt, vatPct){
     var out = { currency: cur||null, vat_included: vat==="with" ? true : (vat==="without" ? false : null), tax_basis: null, extra: {} };
-    if(out.vat_included===true) return out; // при «с НДС» доп. налог не применяется (как в реестре)
+    if(out.vat_included===true){
+      // 0.4.57: свой НДС (ставка не всегда стандартная) — сумма НДС из счёта
+      // ИЛИ ставка в %; пусто — обычная ставка по валюте. Те же поля extra, что у счетов.
+      var a = overheadNum(vatAmt), p = overheadNum(vatPct);
+      if(a!=null){ out.extra.vat_custom = true; out.extra.custom_vat_amount = a; }
+      else if(p!=null){ out.extra.vat_custom = true; out.extra.custom_vat_pct = p; }
+      return out; // при «с НДС» доп. налог не применяется (как в реестре)
+    }
     if(tax==="simplified" || tax==="cash") out.tax_basis = tax;
     else if(tax==="custom" || tax==="custom_amt"){
       out.tax_basis = "custom";
@@ -7547,7 +7563,8 @@
       var vatV = field==="vat" ? val : (e.vat_included===true?"with":(e.vat_included===false?"without":""));
       var taxV = field==="tax" ? val : overheadTaxSelectValue(e);
       var valV = field==="tax_value" ? val : (e.extra ? (taxV==="custom_amt" ? e.extra.custom_tax_amount : e.extra.custom_tax_pct) : "");
-      var f = overheadTaxFields(curV, vatV, taxV, valV==null?"":String(valV), e.extra && e.extra.custom_tax_currency);
+      var f = overheadTaxFields(curV, vatV, taxV, valV==null?"":String(valV), e.extra && e.extra.custom_tax_currency, e.extra && e.extra.custom_vat_amount, e.extra && e.extra.custom_vat_pct);
+      if(e.extra && e.extra.period) f.extra.period = e.extra.period;
       patch.currency = f.currency; patch.vat_included = f.vat_included; patch.tax_basis = f.tax_basis; patch.extra = f.extra;
     }
     Object.assign(e, patch);
@@ -7564,7 +7581,8 @@
     var amount = Number(rawAmt);
     if(!category){ alert("Укажите статью расхода."); return false; }
     if(rawAmt==="" || isNaN(amount) || amount<=0){ alert("Укажите сумму."); return false; }
-    var tax = overheadTaxFields(data.currency, data.vat, data.tax, data.tax_value, data.tax_currency);
+    var vatErr = overheadVatError(data, amount); if(vatErr){ alert(vatErr); return false; }
+    var tax = overheadTaxFields(data.currency, data.vat, data.tax, data.tax_value, data.tax_currency, data.vat_amount, data.vat_pct);
     overheadApplyPeriod(tax.extra, data.date || new Date().toISOString().slice(0,10), data.period);
     // «Сохраняю…» — кнопка недоступна, пока идёт загрузка файлов и запись
     // (раньше при больших файлах казалось, что ничего не происходит, и
@@ -8110,7 +8128,7 @@
   }
   function overheadFormRecord(form){
     var fd = new FormData(form);
-    var f = overheadTaxFields(fd.get("currency"), fd.get("vat"), fd.get("tax"), fd.get("tax_value")||"", fd.get("tax_currency"));
+    var f = overheadTaxFields(fd.get("currency"), fd.get("vat"), fd.get("tax"), fd.get("tax_value")||"", fd.get("tax_currency"), fd.get("vat_amount"), fd.get("vat_pct"));
     var num = Number(parseAmountInputValue(fd.get("amount")||""));
     overheadApplyPeriod(f.extra, fd.get("date"), fd.get("period"));
     return { date: fd.get("date"), amount: isNaN(num)?0:num, currency: f.currency, vat_included: f.vat_included, tax_basis: f.tax_basis, extra: f.extra };
@@ -8129,11 +8147,22 @@
     var box = document.getElementById("overhead-live");
     if(!box) return;
     var rec = overheadFormRecord(form);
+    var vw = document.getElementById("oh-vat-wrap");
+    if(vw) vw.style.display = vatOn ? "" : "none";
+    var rate = CURRENCY_VAT_RATE[rec.currency||"KZT"];
+    var autoVat = (rec.amount>0 && rate!=null) ? rec.amount*rate/(1+rate) : null;
+    form.elements.vat_amount.placeholder = autoVat!=null ? "по ставке: "+fmtKZT2(autoVat) : "сумма НДС";
+    form.elements.vat_pct.placeholder = rate!=null ? "по ставке: "+Math.round(rate*100) : "%";
     var html;
     if(!(rec.amount>0)){ html = '<b>—</b><small>Введите сумму — здесь появится «Учтено в затратах».</small>'; }
     else {
       var acc = overheadAccountedKZT(rec);
-      var desc = (rec.currency||"KZT")+" · "+(rec.vat_included ? "сумма с НДС — без НДС в затраты" : "без НДС")+(rec.tax_basis ? " · доп. налог: "+taxBasisLabel({tax_basis:rec.tax_basis, extra:rec.extra}) : "")
+      var vatDesc = "сумма с НДС — без НДС в затраты";
+      if(rec.vat_included && rec.extra.vat_custom){
+        var vAmt = rec.extra.custom_vat_amount!=null ? rec.extra.custom_vat_amount : rec.amount - rec.amount/(1+rec.extra.custom_vat_pct/100);
+        if(vAmt>=0 && vAmt<rec.amount) vatDesc += " · свой НДС "+fmtKZT2(vAmt)+" ("+((rec.amount/(rec.amount-vAmt)-1)*100).toFixed(1).replace(".",",")+"%)";
+      }
+      var desc = (rec.currency||"KZT")+" · "+(rec.vat_included ? vatDesc : "без НДС")+(rec.tax_basis ? " · доп. налог: "+taxBasisLabel({tax_basis:rec.tax_basis, extra:rec.extra}) : "")
         +((rec.currency && rec.currency!=="KZT") || (rec.extra && rec.extra.custom_tax_currency && rec.extra.custom_tax_currency!=="KZT") ? " · курс Нацбанка на 01."+overheadRateDay(rec).slice(5,7)+"."+overheadRateDay(rec).slice(0,4) : "");
       if(acc.state==="ok") html = '<b>'+fmtKZT2(acc.value)+' ₸</b><small>'+escapeHtml(desc)+'</small>';
       else if(acc.state==="pending"){ html = '<b>курс…</b><small>Получаю курс Нацбанка РК</small>'; setTimeout(overheadLiveUpdate, 800); }
@@ -8152,6 +8181,7 @@
     var vatVal = e ? (e.vat_included===true?"with":"without") : "without";
     var curVal = e ? (e.currency||"KZT") : "KZT";
     var taxCurVal = (e && e.extra && e.extra.custom_tax_currency) || "KZT";
+    var vatAmtVal = e ? invoiceCustomVatAmount(e) : null, vatPctVal = e ? invoiceCustomVatPct(e) : null;
     openModal(h`
       <div class="modal" data-stop style="width:560px;">
         <div class="modal-head"><h2>${e?'Изменить расход':'Новый накладной расход'}</h2><button type="button" class="btn btn-ghost" data-close-modal>✕</button></div>
@@ -8164,6 +8194,10 @@
               <div class="field"><label>Сумма</label><input type="text" inputmode="decimal" class="registry-amount-input" name="amount" placeholder="напр. 100 000" value="${e?formatAmountInputValue(String(e.amount)):''}" required></div>
               <div class="field"><label>Валюта</label><select name="currency">${["KZT","RUB","BYN"].map(function(c){ return '<option value="'+c+'"'+(curVal===c?' selected':'')+'>'+c+'</option>'; }).join("")}</select></div>
               <div class="field"><label>НДС</label><select name="vat"><option value="without"${vatVal==='without'?' selected':''}>Без НДС</option><option value="with"${vatVal==='with'?' selected':''}>С НДС</option></select></div>
+              <div class="field full" id="oh-vat-wrap" style="display:none;"><label>Свой НДС <span class="muted" style="font-weight:400;">(если отличается от стандартного; заполните одно из двух)</span></label>
+                <div style="display:flex;gap:8px;"><input type="text" inputmode="decimal" class="registry-tax-custom-input" name="vat_amount" aria-label="Сумма НДС" style="flex:2;" value="${vatAmtVal!=null?formatAmountInputValue(String(vatAmtVal)):''}">
+                <input type="text" inputmode="decimal" class="registry-tax-custom-input" name="vat_pct" aria-label="Ставка НДС, %" style="flex:1;" value="${vatPctVal!=null?formatAmountInputValue(String(vatPctVal)):''}"></div>
+                <div class="helptext">Слева — сумма НДС из счёта (в валюте расхода), справа — ставка в %. Пусто — стандартная ставка.</div></div>
               <div class="field"><label>Налог (при «Без НДС»)</label><select name="tax">${overheadTaxOptionsHtml(taxSel)}</select></div>
               <div class="field full" id="oh-taxval-wrap" style="display:none;"><label>Свой налог: % или сумма</label>
                 <div style="display:flex;gap:8px;"><input type="text" inputmode="decimal" class="registry-tax-custom-input" name="tax_value" placeholder="%" style="flex:1;" value="${customVal!=null?formatAmountInputValue(String(customVal)):''}">
@@ -8189,7 +8223,8 @@
     var rawAmt = parseAmountInputValue(data.amount); var amount = Number(rawAmt);
     if(!category){ alert("Укажите статью расхода."); return false; }
     if(rawAmt==="" || isNaN(amount) || amount<=0){ alert("Укажите сумму."); return false; }
-    var tax = overheadTaxFields(data.currency, data.vat, data.tax, data.tax_value||"", data.tax_currency);
+    var vatErr = overheadVatError(data, amount); if(vatErr){ alert(vatErr); return false; }
+    var tax = overheadTaxFields(data.currency, data.vat, data.tax, data.tax_value||"", data.tax_currency, data.vat_amount, data.vat_pct);
     overheadApplyPeriod(tax.extra, data.date || e.date, data.period);
     var patch = { date: data.date || e.date, category: category, amount: amount, currency: tax.currency, vat_included: tax.vat_included, tax_basis: tax.tax_basis, extra: tax.extra, note: (data.note||"").trim() || null };
     Object.assign(e, patch);
@@ -8269,6 +8304,7 @@
           ${rows.length===0 ? h`<div class="empty-state"><b>Пока нет записей</b>${editable?'Нажмите «＋ Добавить расход».':''}</div>` : shown.length===0 ? h`<div class="empty-state"><b>Ничего не найдено</b>Проверьте статью, сумму или примечание в поиске.</div>` : h`${incomplete ? h`<div class="cost-summary-warn">⚠ ${incomplete} ${ruPlural(incomplete,["запись","записи","записей"])} без валюты/«с НДС–Без» или без курса — в итоги пока не включено.</div>` : ''}<div class="oh-list">${ohGrouped(shown, function(e){
             var acc = overheadAccountedKZT(e);
             var vatTxt = e.vat_included===true ? 'с НДС' : (e.vat_included===false ? 'без НДС' : '');
+            if(invoiceVatCustom(e)) vatTxt = 'с НДС · ' + invoiceVatLabel(e);
             var taxTxt = e.tax_basis ? taxBasisLabel({tax_basis:e.tax_basis, extra:e.extra}) : '';
             var subParts = [];
             var ownTotal = overheadOwnCurrencyTotal(e, acc);
@@ -8289,7 +8325,7 @@
                 ${e.note ? h`<div class="oh-note">${escapeHtml(e.note)}</div>` : ''}
               </div>
               <div class="oh-sum">${sumHtml}<small>${escapeHtml(subParts.join(' · '))}</small></div>
-              <div class="oh-chips">${e.paid ? h`<span class="oh-chip ok" title="${e.paid_at?'Оплачено '+fmtDateShort(String(e.paid_at).slice(0,10)):''}">✓ Оплачено</span>` : e.payment_requested ? h`<span class="oh-chip accent">Ждёт оплаты</span>` : ''}${e.currency?h`<span class="oh-chip accent">${escapeHtml(e.currency)}</span>`:''}${vatTxt?h`<span class="oh-chip">${vatTxt==='с НДС'?'С НДС':'Без НДС'}</span>`:''}${taxTxt?h`<span class="oh-chip">${escapeHtml(taxTxt)}</span>`:''}${incompleteChip}${(Array.isArray(e.files)?e.files:[]).map(function(f){ return h`<span class="oh-chip">📎 <a href="#" data-action="overhead-file-open" data-path="${escapeHtml(f.path)}" title="${escapeHtml(f.name||'')}">${escapeHtml(String(f.name||'файл'))}</a>${editable?h`<a href="#" data-action="overhead-file-delete" data-id="${e.id}" data-path="${escapeHtml(f.path)}" style="color:var(--crit);" title="Удалить файл">✕</a>`:''}</span>`; }).join("")}</div>
+              <div class="oh-chips">${e.paid ? h`<span class="oh-chip ok" title="${e.paid_at?'Оплачено '+fmtDateShort(String(e.paid_at).slice(0,10)):''}">✓ Оплачено</span>` : e.payment_requested ? h`<span class="oh-chip accent">Ждёт оплаты</span>` : ''}${e.currency?h`<span class="oh-chip accent">${escapeHtml(e.currency)}</span>`:''}${vatTxt?h`<span class="oh-chip">${escapeHtml(vatTxt.charAt(0).toUpperCase()+vatTxt.slice(1))}</span>`:''}${taxTxt?h`<span class="oh-chip">${escapeHtml(taxTxt)}</span>`:''}${incompleteChip}${(Array.isArray(e.files)?e.files:[]).map(function(f){ return h`<span class="oh-chip">📎 <a href="#" data-action="overhead-file-open" data-path="${escapeHtml(f.path)}" title="${escapeHtml(f.name||'')}">${escapeHtml(String(f.name||'файл'))}</a>${editable?h`<a href="#" data-action="overhead-file-delete" data-id="${e.id}" data-path="${escapeHtml(f.path)}" style="color:var(--crit);" title="Удалить файл">✕</a>`:''}</span>`; }).join("")}</div>
               ${editable ? h`<div class="oh-acts">
                 <button type="button" class="btn btn-ghost btn-sm" data-action="overhead-edit-open" data-id="${e.id}">Изменить</button>
                 <label class="btn btn-ghost btn-sm" style="cursor:pointer;margin:0;">＋ файл<input type="file" multiple data-overhead-file-upload="${e.id}" style="display:none;"></label>
@@ -10860,7 +10896,7 @@
     }
     if(e.target.id==="overhead-expense-form"){
       e.preventDefault(); var fdoe=new FormData(e.target);
-      var oeData = {date:fdoe.get("date"), category:fdoe.get("category"), amount:fdoe.get("amount"), currency:fdoe.get("currency"), vat:fdoe.get("vat"), tax:fdoe.get("tax"), tax_value:fdoe.get("tax_value"), tax_currency:fdoe.get("tax_currency"), period:fdoe.get("period"), note:fdoe.get("note")};
+      var oeData = {date:fdoe.get("date"), category:fdoe.get("category"), amount:fdoe.get("amount"), currency:fdoe.get("currency"), vat:fdoe.get("vat"), tax:fdoe.get("tax"), tax_value:fdoe.get("tax_value"), tax_currency:fdoe.get("tax_currency"), vat_amount:fdoe.get("vat_amount"), vat_pct:fdoe.get("vat_pct"), period:fdoe.get("period"), note:fdoe.get("note")};
       var oeEditId = e.target.getAttribute("data-edit-id");
       if(oeEditId){ if(saveOverheadEdit(oeEditId, oeData)!==false) closeModal(); return; }
       var oeFiles = Array.from((e.target.elements.files && e.target.elements.files.files) || []);
@@ -10871,7 +10907,11 @@
   });
   // 0.4.14: живой расчёт «Учтено в затратах» в окне накладных и подпись выбранных файлов
   document.addEventListener("input", function(e){
-    if(e.target.form && e.target.form.id==="overhead-expense-form") overheadLiveUpdate();
+    if(e.target.form && e.target.form.id==="overhead-expense-form"){
+      if(e.target.name==="vat_amount" && e.target.value) e.target.form.elements.vat_pct.value = "";
+      if(e.target.name==="vat_pct" && e.target.value) e.target.form.elements.vat_amount.value = "";
+      overheadLiveUpdate();
+    }
     if(e.target.matches && e.target.matches("[data-overhead-search]")){ state.overheadSearch = e.target.value; render(); }
     if(e.target.matches && e.target.matches("[data-cash-search]")){ state.cashSearch = e.target.value; render(); }
   });
